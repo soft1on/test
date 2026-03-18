@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Twitch чат для OBS</title>
+    <style>
+        :root {
+            --bg-color: rgba(0, 0, 0, 0.7);
+            --text-color: #fff;
+            --font-size: 18px;
+            --font-family: 'Arial', sans-serif;
+            --max-height: 400px;
+            --max-messages: 5;
+        }
+
+        body {
+            margin: 0;
+            padding: 10px;
+            background-color: transparent;
+            font-family: var(--font-family);
+            font-size: var(--font-size);
+            color: var(--text-color);
+            height: 100vh;
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+
+        #chat-container {
+            background-color: var(--bg-color);
+            border-radius: 8px;
+            padding: 10px;
+            height: 100%;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            box-sizing: border-box;
+        }
+
+        .message {
+            line-height: 1.4;
+            word-wrap: break-word;
+        }
+
+        .name {
+            font-weight: bold;
+            margin-right: 5px;
+        }
+
+        .text {
+            white-space: pre-wrap;
+        }
+
+        .action .text {
+            font-style: italic;
+        }
+
+        .action .name::after {
+            content: '';
+        }
+
+        .status {
+            color: #aaa;
+            font-size: 0.9em;
+            margin-bottom: 5px;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <div id="chat-container">
+        <div class="status">Подключение...</div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/tmi.js@1.8.5/dist/tmi.min.js"></script>
+    <script>
+        (function() {
+            // Параметры из URL
+            const urlParams = new URLSearchParams(window.location.search);
+            const channel = urlParams.get('channel') || 'koma'; // канал по умолчанию
+
+            const container = document.getElementById('chat-container');
+            const maxMessages = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--max-messages')) || 50;
+
+            // Функция для генерации цвета на основе имени пользователя
+            function getColorForUsername(username) {
+                if (!username) return '#ffcc00';
+                let hash = 0;
+                for (let i = 0; i < username.length; i++) {
+                    hash = username.charCodeAt(i) + ((hash << 5) - hash);
+                }
+                const hue = Math.abs(hash % 360);
+                return `hsl(${hue}, 70%, 60%)`;
+            }
+
+            // Добавление сообщения в чат
+            function addMessage(userstate, message, isAction = false) {
+                const displayName = userstate['display-name'] || userstate.username || 'Unknown';
+                const color = userstate.color || getColorForUsername(displayName);
+
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'message' + (isAction ? ' action' : '');
+
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'name';
+                nameSpan.textContent = displayName;
+                nameSpan.style.color = color;
+                messageDiv.appendChild(nameSpan);
+
+                const textSpan = document.createElement('span');
+                textSpan.className = 'text';
+                if (isAction) {
+                    textSpan.textContent = ` ${message}`;
+                } else {
+                    textSpan.textContent = `: ${message}`;
+                }
+                messageDiv.appendChild(textSpan);
+
+                container.appendChild(messageDiv);
+
+                // Удаляем старые сообщения, если превышен лимит
+                while (container.children.length > maxMessages + 1) { // +1 за счёт .status
+                    container.removeChild(container.children[1]); // удаляем самое старое сообщение после статуса
+                }
+
+                // Прокрутка вниз к последнему сообщению
+                container.scrollTop = container.scrollHeight;
+            }
+
+            // Настройка клиента TMI
+            const client = new tmi.Client({
+                channels: [ channel ]
+            });
+
+            client.connect().catch(err => {
+                container.innerHTML = '<div class="status">Ошибка подключения. Канал существует?</div>';
+                console.error(err);
+            });
+
+            client.on('connected', () => {
+                // Убираем статус "Подключение..." и показываем успех
+                const status = container.querySelector('.status');
+                if (status) status.textContent = `Чат #${channel}`;
+            });
+
+            client.on('message', (channel, userstate, message, self) => {
+                if (self) return; // игнорируем свои сообщения (их не будет)
+
+                const messageType = userstate['message-type'];
+                if (messageType === 'whisper') return; // игнорируем личные сообщения
+
+                // /me сообщения имеют тип 'action'
+                if (messageType === 'action') {
+                    addMessage(userstate, message, true);
+                } else {
+                    addMessage(userstate, message, false);
+                }
+            });
+
+            client.on('disconnected', (reason) => {
+                const status = container.querySelector('.status');
+                if (status) status.textContent = 'Отключено. Переподключение...';
+            });
+        })();
+    </script>
+</body>
+</html>
